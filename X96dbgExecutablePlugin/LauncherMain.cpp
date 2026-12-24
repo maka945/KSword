@@ -292,7 +292,10 @@ namespace
     int navigation(const Arguments& args)
     {
         using namespace ksword::x64dbg_navigation;
-        const HANDLE target = OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, args.pid);
+        // EAC-class Ob callbacks downgrade PROCESS_QUERY_INFORMATION to QUERY_LIMITED.
+        // Identity checks (creation time, wait, IsWow64Process, GetProcessTimes) only
+        // need QUERY_LIMITED_INFORMATION | SYNCHRONIZE.
+        const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, args.pid);
         if (target == nullptr)
         { emit("error", "\"code\":\"target_unavailable\",\"win32_error\":" + std::to_string(GetLastError())); return 2; }
         auto fail = [&](const char* code, DWORD error)
@@ -317,8 +320,14 @@ namespace
         if (!reused)
         {
             BOOL alreadyDebugged = FALSE;
-            if (!CheckRemoteDebuggerPresent(target, &alreadyDebugged)) return fail("debugger_owner_unknown", GetLastError());
-            if (alreadyDebugged) return fail("target_already_debugged_without_bridge", ERROR_BUSY);
+            if (!CheckRemoteDebuggerPresent(target, &alreadyDebugged))
+            {
+                // A protected target (Ob callback strips PROCESS_QUERY_INFORMATION) cannot
+                // answer this advisory query; keep attaching instead of refusing.
+                const DWORD ownerQueryError = GetLastError();
+                if (ownerQueryError != ERROR_ACCESS_DENIED) return fail("debugger_owner_unknown", ownerQueryError);
+            }
+            else if (alreadyDebugged) return fail("target_already_debugged_without_bridge", ERROR_BUSY);
             BOOL wow64 = FALSE;
             if (!IsWow64Process(target, &wow64)) return fail("target_architecture_unknown", GetLastError());
             const WORD architecture = wow64 ? IMAGE_FILE_MACHINE_I386 : IMAGE_FILE_MACHINE_AMD64;
