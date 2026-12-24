@@ -272,6 +272,31 @@ namespace ksword::titan
             if (query(handle, 0, &info, sizeof(info), &length) != 0) return 0;
             return info.grantedAccess;
         }
+        std::string hexValue(ULONG value)
+        {
+            static const char digits[] = "0123456789abcdef";
+            std::string out;
+            bool started = false;
+            for (int shift = 28; shift >= 0; shift -= 4)
+            {
+                const unsigned digit = (value >> shift) & 0xFu;
+                if (digit != 0 || started || shift == 0) { out.push_back(digits[digit]); started = true; }
+            }
+            return "0x" + out;
+        }
+        using NtDebugActiveProcessFn = LONG(NTAPI*)(HANDLE, HANDLE);
+        NtDebugActiveProcessFn originalNtDebugActiveProcess = nullptr;
+        LONG NTAPI ntDebugActiveProcess(HANDLE processHandle, HANDLE debugObjectHandle)
+        {
+            if (originalNtDebugActiveProcess == nullptr)
+                originalNtDebugActiveProcess = reinterpret_cast<NtDebugActiveProcessFn>(
+                    GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtDebugActiveProcess"));
+            if (originalNtDebugActiveProcess == nullptr) return static_cast<LONG>(0xC0000002L);
+            const LONG status = originalNtDebugActiveProcess(processHandle, debugObjectHandle);
+            log(status == 0 ? std::string("Attach NtDebugActiveProcess: success")
+                            : "Attach NtDebugActiveProcess: status=" + hexValue(static_cast<ULONG>(status)));
+            return status;
+        }
         LONG NTAPI ntOpenProcess(HANDLE* processHandle, ULONG desiredAccess,
             NtOpenProcessObjectAttributes* objectAttributes, NtOpenProcessClientId* clientId)
         {
@@ -301,9 +326,11 @@ namespace ksword::titan
                 log("Attach NtOpenProcess(" + std::to_string(pid) + "): R0 broker open failed; error=" + std::to_string(GetLastError()));
                 return status;
             }
+            const DWORD brokerGranted = handleGrantedAccess(brokered);
             if (status >= 0 && *processHandle != nullptr) CloseHandle(*processHandle);
             *processHandle = brokered;
-            log("Attach NtOpenProcess(" + std::to_string(pid) + "): native handle lacked requested rights; R0 broker handle used");
+            log("Attach NtOpenProcess(" + std::to_string(pid) + "): native lacked rights; R0 broker used; wanted=" +
+                hexValue(wanted) + " brokerGranted=" + hexValue(brokerGranted));
             return 0;
         }
     }
@@ -363,7 +390,8 @@ namespace ksword::titan
             {"ContinueDebugEvent", reinterpret_cast<ULONG_PTR>(&continueEvent), false},
             {"ReadProcessMemory", reinterpret_cast<ULONG_PTR>(&readMemory), false},
             {"WriteProcessMemory", reinterpret_cast<ULONG_PTR>(&writeMemory), false},
-            {"NtOpenProcess", reinterpret_cast<ULONG_PTR>(&ntOpenProcess), false}
+            {"NtOpenProcess", reinterpret_cast<ULONG_PTR>(&ntOpenProcess), false},
+            {"NtDebugActiveProcess", reinterpret_cast<ULONG_PTR>(&ntDebugActiveProcess), false}
         };
         struct Patch { ULONG_PTR* slot; ULONG_PTR previous; ULONG_PTR next; };
         std::vector<Patch> patches;
