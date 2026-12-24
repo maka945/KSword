@@ -290,8 +290,17 @@ namespace ksword::titan
                 const DWORD granted = handleGrantedAccess(*processHandle);
                 if (granted != 0 && (granted & wanted) == wanted) return status;
             }
+            if (!debugger::backend().initialize())
+            {
+                log("Attach NtOpenProcess(" + std::to_string(pid) + "): KSword driver unavailable; native status kept");
+                return status;
+            }
             HANDLE brokered = debugger::backend().brokerOpenHandle(pid, 0, desiredAccess, FALSE);
-            if (brokered == nullptr) return status;
+            if (brokered == nullptr)
+            {
+                log("Attach NtOpenProcess(" + std::to_string(pid) + "): R0 broker open failed; error=" + std::to_string(GetLastError()));
+                return status;
+            }
             if (status >= 0 && *processHandle != nullptr) CloseHandle(*processHandle);
             *processHandle = brokered;
             log("Attach NtOpenProcess(" + std::to_string(pid) + "): native handle lacked requested rights; R0 broker handle used");

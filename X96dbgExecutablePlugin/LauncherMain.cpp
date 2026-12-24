@@ -187,7 +187,7 @@ namespace
         // Canonical PR #3974 uses the user directory INI before checked engine loading.
         // The narrow KSword core patch reserves DEBUG_ENGINE value 4.
         std::ofstream ini((gSessionDirectory + L"\\x64dbg.ini").c_str(), std::ios::binary | std::ios::trunc);
-        ini << "[Engine]\r\nDebugEngine=" << (kswordEngine ? 4 : 0) << "\r\n[Events]\r\nSystemBreakpoint=1\r\n"; ini.close();
+        ini << "[Engine]\r\nDebugEngine=" << (kswordEngine ? 4 : 0) << "\r\n[Events]\r\nSystemBreakpoint=1\r\n[Misc]\r\nCheckForAntiCheatDrivers=0\r\n"; ini.close();
         if (!ini) { error = "Cannot write isolated debugger engine selection."; return false; }
         gLogPath = gSessionDirectory + L"\\backend.log";
         std::ofstream empty(gLogPath.c_str(), std::ios::binary | std::ios::trunc);
@@ -268,7 +268,7 @@ namespace
             if (dot != std::wstring::npos) base.resize(dot);
             std::ofstream cloneIni((gSessionDirectory + L"\\" + base + L".ini").c_str(), std::ios::binary | std::ios::trunc);
             cloneIni << "[Engine]\r\nDebugEngine=" << (selectedDebugger.empty() ? 4 : 0)
-                     << "\r\n[Events]\r\nSystemBreakpoint=1\r\n";
+                     << "\r\n[Events]\r\nSystemBreakpoint=1\r\n[Misc]\r\nCheckForAntiCheatDrivers=0\r\n";
             cloneIni.close();
             if (!cloneIni) {
                 error = failure("Cannot write clone engine selection", GetLastError());
