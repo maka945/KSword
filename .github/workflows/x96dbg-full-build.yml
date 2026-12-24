@@ -1,0 +1,71 @@
+name: x96dbg full plugin build (EAC-aware)
+
+on:
+  push:
+    branches:
+      - x96dbg-eac
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  x96dbg-plugin:
+    name: Build x96dbg 1.2.0 plugin payload (x64)
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Build pinned x64dbg payload and navigation bridges
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tools/Build-X96dbgPayload.ps1 -PrepareDependencies
+
+      - name: Build TitanEngine proxy and x96dbg launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild not found.' }
+          $hostArgs = @('/p:PreferredToolArchitecture=x64','/p:PROCESSOR_ARCHITECTURE=AMD64','/p:PROCESSOR_ARCHITEW6432=AMD64')
+          foreach ($project in @('TitanEnginePlugin/KswordTitanEngine.vcxproj','X96dbgExecutablePlugin/KswordX96dbgLauncher.vcxproj')) {
+            & $msbuild $project /t:Build /p:Configuration=Release /p:Platform=x64 @hostArgs /m:1 /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw "Build failed: $project" }
+          }
+
+      - name: Export source archive and package plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/export_x96dbg_source.py
+          if ($LASTEXITCODE -ne 0) { throw 'Source export failed.' }
+          ./tools/package_x96dbg_plugin.ps1 -X64dbgDirectory .deps/x64dbg-reference/bin/x64 -QtLicenseDirectory third_party/x64dbg_runtime_licenses -SourceArchive dist/KSword-x96dbg-source.zip
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Compress-Archive -Path plugin/x96dbg/* -DestinationPath dist/KSword-x96dbg-x64-plugin-1.2.0-eac.zip -CompressionLevel Optimal
+          Get-FileHash dist/KSword-x96dbg-x64-plugin-1.2.0-eac.zip -Algorithm SHA256 | Format-List
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: KSword-x96dbg-x64-plugin-1.2.0-eac
+          path: dist/KSword-x96dbg-x64-plugin-1.2.0-eac.zip
+          if-no-files-found: error
+
+      - name: Publish prerelease
+        if: success()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "x96dbg-1.2.0-eac-${{ github.run_number }}"
+          gh release create $tag dist/KSword-x96dbg-x64-plugin-1.2.0-eac.zip --title "x96dbg 1.2.0 EAC-aware build ${{ github.run_number }}" --notes "Built from ${{ github.sha }} (branch x96dbg-eac). EAC-analysis patches: broker-aware no-attach frontend opens, limited-rights launcher target open + stripped owner-query tolerance, NavigationBridge CB_PAUSEDEBUG-only handshake, portability fixes for MSBuild discovery." --prerelease
