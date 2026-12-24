@@ -257,6 +257,29 @@ namespace
             exe = selectedDebugger;
             root = exe.substr(0, exe.find_last_of(L"\\/"));
         }
+        // x64dbg derives its settings file name from the executable basename
+        // (<userdir>\<basename>.ini, cut at the first dot). The randomized clone
+        // renames the exe, so mirror the engine seed onto that name or the
+        // DebugEngine=4 written to x64dbg.ini is never read.
+        {
+            const auto slash = exe.find_last_of(L"\\/");
+            std::wstring base = slash == std::wstring::npos ? exe : exe.substr(slash + 1);
+            const auto dot = base.find(L'.');
+            if (dot != std::wstring::npos) base.resize(dot);
+            std::ofstream cloneIni((gSessionDirectory + L"\\" + base + L".ini").c_str(), std::ios::binary | std::ios::trunc);
+            cloneIni << "[Engine]\r\nDebugEngine=" << (selectedDebugger.empty() ? 4 : 0)
+                     << "\r\n[Events]\r\nSystemBreakpoint=1\r\n";
+            cloneIni.close();
+            if (!cloneIni) {
+                error = failure("Cannot write clone engine selection", GetLastError());
+                ksword::randomized_payload::finishRandomizedPayloadLaunch(prepared, nullptr);
+                if (!gClonedPayloadDirectory.empty()) {
+                    ksword::randomized_payload::cleanupRandomizedPayload(gClonedPayloadDirectory);
+                    gClonedPayloadDirectory.clear();
+                }
+                return false;
+            }
+        }
         std::wstring command = L"\"" + exe + L"\" -userdir \"" + gSessionDirectory + L"\"";
         if (pid != 0) command += L" -p " + std::to_wstring(pid);
         std::vector<wchar_t> mutableCommand(command.begin(), command.end()); mutableCommand.push_back(0);
