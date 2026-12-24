@@ -42,6 +42,21 @@ namespace ksword::titan
             SIZE_T done = 0;
             const BOOL completed = ::ReadProcessMemory(process, address, data, bytes, &done);
             const DWORD error = GetLastError();
+            if (!completed && !overlay)
+            {
+                // ReverseSword-style channel: EAC-class Ob callbacks strip PROCESS_VM_READ from
+                // user handles so Win32 ReadProcessMemory fails. Use the KSword driver's R0
+                // page-table read instead of the stripped handle.
+                SIZE_T r0 = 0;
+                if (debugger::backend().initialize() &&
+                    debugger::backend().readMemory(process, address, data, bytes, &r0))
+                {
+                    debugger::backend().logRepeated("Titan read: Win32 ReadProcessMemory failed; R0 driver read used");
+                    if (transferred != nullptr) *transferred = r0;
+                    SetLastError(ERROR_SUCCESS);
+                    return TRUE;
+                }
+            }
             if (completed && overlay)
                 debugger::backend().overlayShadowBytes(target.processId(), reinterpret_cast<std::uintptr_t>(address), data, done);
             if (transferred != nullptr) *transferred = done;
@@ -53,7 +68,22 @@ namespace ksword::titan
             if (transferred != nullptr) *transferred = 0;
             const auto options = debugger::backend().options();
             if (!hvmSelected.load() && options.shadowMemoryWrites == 0 && options.mode != KSWORD_DEBUGGER_MODE_STEALTH)
-                return ::WriteProcessMemory(process, address, data, bytes, transferred);
+            {
+                const BOOL wrote = ::WriteProcessMemory(process, address, data, bytes, transferred);
+                if (wrote) return TRUE;
+                // Same channel as the read side: route a stripped-handle write through the
+                // KSword driver's R0 memory write.
+                SIZE_T r0 = 0;
+                if (debugger::backend().initialize() &&
+                    debugger::backend().writeMemory(process, address, data, bytes, &r0))
+                {
+                    debugger::backend().logRepeated("Titan write: Win32 WriteProcessMemory failed; R0 driver write used");
+                    if (transferred != nullptr) *transferred = r0;
+                    SetLastError(ERROR_SUCCESS);
+                    return TRUE;
+                }
+                return FALSE;
+            }
             // 逻辑字节判断、原生读取和后端写入必须消费同一对象。
             debugger::Backend::TargetLease target;
             if (!debugger::backend().retainTarget(process, false, target)) return FALSE;
