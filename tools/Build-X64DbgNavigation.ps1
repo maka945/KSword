@@ -13,6 +13,13 @@ $buildDirectory = [IO.Path]::GetFullPath($BuildRoot)
 if (!$buildDirectory.StartsWith($repositoryRoot.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Build output must be inside the repository.' }
 $msbuild = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe'
 if (!(Test-Path -LiteralPath $msbuild)) { $msbuild = 'D:\Software\VS\MSBuild\Current\Bin\amd64\MSBuild.exe' }
+if (!(Test-Path -LiteralPath $msbuild)) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $found = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\amd64\MSBuild.exe' | Select-Object -First 1
+        if ($found) { $msbuild = $found.Trim() }
+    }
+}
 if (!(Test-Path -LiteralPath $msbuild)) { throw '64-bit MSBuild is required.' }
 $cmake = Get-Command cmake.exe -ErrorAction Stop
 $savedArchitecture = $env:PROCESSOR_ARCHITECTURE
