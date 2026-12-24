@@ -61,10 +61,20 @@ if ($PrepareDependencies) {
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $pins.qt5Sha256) {
             throw 'Qt5 dependency archive SHA256 mismatch.'
         }
-        $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
-        if (-not $tar) { throw 'tar.exe is required to extract the verified Qt5 SDK.' }
+        $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+        if (-not (Test-Path -LiteralPath $sevenZip)) {
+            $sevenZipCommand = Get-Command 7z.exe -ErrorAction SilentlyContinue
+            if ($sevenZipCommand) { $sevenZip = $sevenZipCommand.Source }
+        }
         New-Item -ItemType Directory -Path $Qt5Root -Force | Out-Null
-        Invoke-Checked $tar.Source @('-xf', $archive, '-C', $Qt5Root)
+        if (Test-Path -LiteralPath $sevenZip) {
+            # The pinned Qt archive is LZMA-7z; bsdtar on Windows runners rejects it.
+            Invoke-Checked $sevenZip @('x', "-o$Qt5Root", '-y', $archive)
+        } else {
+            $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+            if (-not $tar) { throw '7z.exe or tar.exe is required to extract the verified Qt5 SDK.' }
+            Invoke-Checked $tar.Source @('-xf', $archive, '-C', $Qt5Root)
+        }
     }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $ReferenceRoot '.git'))) { throw 'Pinned x64dbg source is missing; use -PrepareDependencies.' }
