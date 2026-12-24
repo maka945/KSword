@@ -263,7 +263,9 @@ namespace
     void debugCallback(int type, void*)
     {
         if (type == 6) systemReached = true; // CB_SYSTEMBREAKPOINT
-        else if (type == 12 && systemReached.load()) firstPauseReached = true; // CB_PAUSEDEBUG
+        // x64dbg's command-line -p PID runs `scriptcmd attach` with pauseAtAttach and
+        // raises only CB_PAUSEDEBUG (12); do not require the system breakpoint first.
+        else if (type == 12) firstPauseReached = true; // CB_PAUSEDEBUG
         else if (type == 1) { systemReached = false; firstPauseReached = false; freshAttach = false; } // CB_STOPDEBUG
     }
 }
