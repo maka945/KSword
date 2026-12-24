@@ -179,9 +179,13 @@ namespace ksword::debugger
     {
         std::unique_lock lock(backend_.mutex_);
         if (!command_ || reserved_ || pid != configuredPid_ || !configuredTid_) return ERROR_INVALID_STATE;
-        process_.reset(::OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, FALSE, pid));
+        // EAC-class Ob callbacks strip VM_READ / GET_CONTEXT / SET_CONTEXT /
+        // SUSPEND_RESUME from user-mode handles. Use the backend's broker-aware
+        // open so a stripped or missing native grant falls back to the R0
+        // handle broker instead of failing the no-attach session.
+        process_.reset(backend_.openProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, FALSE, pid));
         if (!process_.isValid()) return GetLastError();
-        thread_.reset(::OpenThread(THREAD_QUERY_INFORMATION | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT |
+        thread_.reset(backend_.openThread(THREAD_QUERY_INFORMATION | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT |
             THREAD_SUSPEND_RESUME | SYNCHRONIZE, FALSE, configuredTid_));
         if (!thread_.isValid()) { const auto error = GetLastError(); resetSession(); return error; }
         if (!supportedTarget(process_.native()) || !noWindowsDebugRelationship(process_.native()) ||
