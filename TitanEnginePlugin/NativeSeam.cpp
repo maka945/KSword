@@ -251,6 +251,52 @@ namespace ksword::titan
             }
             SetLastError(error); return result;
         }
+
+        // EAC-class Ob callbacks let NtOpenProcess succeed yet strip the requested
+        // rights from the returned handle. TitanEngine's attach opens the target
+        // this way before NtDebugActiveProcess, so route a stripped or failed
+        // handle through the KSword driver's R0 handle broker.
+        struct NtOpenProcessObjectAttributes { ULONG Length; HANDLE RootDirectory; PVOID ObjectName; ULONG Attributes; PVOID SecurityDescriptor; PVOID SecurityQualityOfService; };
+        struct NtOpenProcessClientId { HANDLE UniqueProcess; HANDLE UniqueThread; };
+        using NtOpenProcessFn = LONG(NTAPI*)(HANDLE*, ULONG, NtOpenProcessObjectAttributes*, NtOpenProcessClientId*);
+        NtOpenProcessFn originalNtOpenProcess = nullptr;
+        struct OpenProcessBasicInformation { ULONG attributes, grantedAccess, handleCount, pointerCount, reserved[10]; };
+        DWORD handleGrantedAccess(HANDLE handle)
+        {
+            using NtQueryObjectFn = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+            static NtQueryObjectFn query = reinterpret_cast<NtQueryObjectFn>(
+                GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryObject"));
+            if (query == nullptr || handle == nullptr) return 0;
+            OpenProcessBasicInformation info{};
+            ULONG length = 0;
+            if (query(handle, 0, &info, sizeof(info), &length) != 0) return 0;
+            return info.grantedAccess;
+        }
+        LONG NTAPI ntOpenProcess(HANDLE* processHandle, ULONG desiredAccess,
+            NtOpenProcessObjectAttributes* objectAttributes, NtOpenProcessClientId* clientId)
+        {
+            if (originalNtOpenProcess == nullptr)
+                originalNtOpenProcess = reinterpret_cast<NtOpenProcessFn>(
+                    GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtOpenProcess"));
+            if (originalNtOpenProcess == nullptr) return static_cast<LONG>(0xC0000002L);
+            const LONG status = originalNtOpenProcess(processHandle, desiredAccess, objectAttributes, clientId);
+            const DWORD pid = clientId != nullptr && clientId->UniqueProcess != nullptr
+                ? static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(clientId->UniqueProcess)) : 0;
+            const bool named = objectAttributes != nullptr && objectAttributes->ObjectName != nullptr;
+            if (pid == 0 || named || processHandle == nullptr || desiredAccess == 0) return status;
+            const DWORD wanted = desiredAccess & ~0xF0000000u & ~0x02000000u;
+            if (status >= 0 && *processHandle != nullptr && wanted != 0)
+            {
+                const DWORD granted = handleGrantedAccess(*processHandle);
+                if (granted != 0 && (granted & wanted) == wanted) return status;
+            }
+            HANDLE brokered = debugger::backend().brokerOpenHandle(pid, 0, desiredAccess, FALSE);
+            if (brokered == nullptr) return status;
+            if (status >= 0 && *processHandle != nullptr) CloseHandle(*processHandle);
+            *processHandle = brokered;
+            log("Attach NtOpenProcess(" + std::to_string(pid) + "): native handle lacked requested rights; R0 broker handle used");
+            return 0;
+        }
     }
 
     void clearSeamError() { seamError = ERROR_SUCCESS; }
@@ -307,7 +353,8 @@ namespace ksword::titan
             {"WaitForDebugEvent", reinterpret_cast<ULONG_PTR>(&waitEvent), false},
             {"ContinueDebugEvent", reinterpret_cast<ULONG_PTR>(&continueEvent), false},
             {"ReadProcessMemory", reinterpret_cast<ULONG_PTR>(&readMemory), false},
-            {"WriteProcessMemory", reinterpret_cast<ULONG_PTR>(&writeMemory), false}
+            {"WriteProcessMemory", reinterpret_cast<ULONG_PTR>(&writeMemory), false},
+            {"NtOpenProcess", reinterpret_cast<ULONG_PTR>(&ntOpenProcess), false}
         };
         struct Patch { ULONG_PTR* slot; ULONG_PTR previous; ULONG_PTR next; };
         std::vector<Patch> patches;
